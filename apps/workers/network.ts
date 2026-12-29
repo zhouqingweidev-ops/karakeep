@@ -582,16 +582,21 @@ export async function resolveValidatedRedirectUrl(
   options: Pick<
     FetchWithProxyOptions,
     "headers" | "maxRedirects" | "signal"
-  > = {},
+  > & {
+    /** Prefer the first matching URL after validating the entire redirect chain. */
+    preferUrl?: (url: URL) => boolean;
+  } = {},
   runProxy?: RunProxyConfig,
 ): Promise<URL> {
+  const { preferUrl, ...fetchOptions } = options;
   const { maxRedirects, baseHeaders, baseOptions } = prepareFetchOptions({
-    ...options,
+    ...fetchOptions,
     method: "GET",
   });
 
   let redirectsRemaining = maxRedirects;
   let currentUrl = url;
+  let preferredUrl: URL | undefined;
 
   while (true) {
     const signal = options.signal
@@ -607,6 +612,9 @@ export async function resolveValidatedRedirectUrl(
     }
 
     const requestUrl = validation.url;
+    if (!preferredUrl && preferUrl?.(requestUrl)) {
+      preferredUrl = requestUrl;
+    }
     currentUrl = requestUrl.toString();
     const agent =
       proxyAgent ??
@@ -629,14 +637,14 @@ export async function resolveValidatedRedirectUrl(
 
     if (!isRedirectResponse(response)) {
       closeResponseBody(response);
-      return requestUrl;
+      return preferredUrl ?? requestUrl;
     }
 
     closeResponseBody(response);
 
     const locationHeader = response.headers.get("location");
     if (!locationHeader) {
-      return requestUrl;
+      return preferredUrl ?? requestUrl;
     }
 
     if (redirectsRemaining <= 0) {

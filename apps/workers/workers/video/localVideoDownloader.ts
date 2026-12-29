@@ -14,7 +14,11 @@ import type { VideoDownloader } from "./common";
 import { getProxyAgent, resolveValidatedRedirectUrl } from "../../network";
 import { bilibili } from "../utils/html/sites/bilibili";
 import { isWechatArticle, isWechatChannel } from "../utils/html/sites/wechat";
-import { xiaohongshu } from "../utils/html/sites/xiaohongshu";
+import {
+  isXiaohongshuExtractorUrl,
+  isXiaohongshuShareUrl,
+  xiaohongshu,
+} from "../utils/html/sites/xiaohongshu";
 import { subprocessEnv } from "../utils/subprocessEnv";
 import { deleteVideoFile, findVideoFile, VIDEO_TMP_FOLDER } from "./common";
 import { resolveWechatVideo } from "./wechatVideo";
@@ -77,10 +81,17 @@ function prepareYtDlpArguments(
 export const localVideoDownloader: VideoDownloader = {
   download: async ({ jobId, url, runProxy, assetId, abortSignal }) => {
     let pageUrl: URL;
+    const original = URL.parse(url);
+    // A plain GET can end on a generic landing page even when yt-dlp can
+    // extract the note from the earlier share URL and its query parameters.
+    const preferUrl =
+      original && isXiaohongshuShareUrl(original)
+        ? isXiaohongshuExtractorUrl
+        : undefined;
     try {
       pageUrl = await resolveValidatedRedirectUrl(
         url,
-        { signal: abortSignal },
+        { signal: abortSignal, preferUrl },
         runProxy,
       );
     } catch (error) {

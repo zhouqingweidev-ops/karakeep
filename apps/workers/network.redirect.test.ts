@@ -57,6 +57,8 @@ describe("redirect credential handling", () => {
     res.writeHead(200).end("ok");
   });
   let targetOrigin = "";
+  const notePath = "/discovery/item/6411cf99000000001300b6d9";
+  const noteSharePath = `${notePath}?xsec_token=fixture%2Btoken%3D&xsec_source=app_share`;
 
   const origin = startServer((req, res) => {
     const [path, query] = (req.url ?? "").split("?");
@@ -71,6 +73,12 @@ describe("redirect credential handling", () => {
         .end();
     } else if (path === "/same") {
       res.writeHead(status, { Location: "/landing" }).end();
+    } else if (path === "/share-note") {
+      res.writeHead(302, { Location: noteSharePath }).end();
+    } else if (path === notePath) {
+      res.writeHead(302, { Location: "/landing" }).end();
+    } else if (path === "/invalid-handoff") {
+      res.writeHead(302, { Location: "http://127.0.0.2/landing" }).end();
     } else {
       res.writeHead(200).end("ok");
     }
@@ -163,5 +171,28 @@ describe("redirect credential handling", () => {
     expect(target.requests).toHaveLength(1);
     expect(target.requests[0].headers.authorization).toBeUndefined();
     expect(target.requests[0].headers.cookie).toBeUndefined();
+  });
+
+  test("keeps an intermediate extractor URL and its share query", async () => {
+    origin.requests.length = 0;
+    const resolved = await resolveValidatedRedirectUrl(
+      `${originUrl}/share-note`,
+      { preferUrl: (url) => url.pathname === notePath },
+    );
+
+    expect(resolved.href).toBe(`${originUrl}${noteSharePath}`);
+    expect(origin.requests.map((request) => request.url)).toEqual([
+      "/share-note",
+      noteSharePath,
+      "/landing",
+    ]);
+  });
+
+  test("a preferred URL does not stop validation of later redirects", async () => {
+    await expect(
+      resolveValidatedRedirectUrl(`${originUrl}/invalid-handoff`, {
+        preferUrl: () => true,
+      }),
+    ).rejects.toThrow("Refusing to access disallowed IP address");
   });
 });
