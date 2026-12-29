@@ -51,3 +51,21 @@ browser's SingleFile capture and KaraKeep's built-in [SingleFile import](../../d
 A site that requires login or only exposes a preview may need a browser
 capture or an authorized local video file. An HTTP 200 login screen does
 not count as a saved post.
+
+## Play the video in Saved page on older mobile clients
+
+Clients without a separate video view can play a compact MP4 embedded in
+the saved page. Use the normal H.264/AAC MP4 format for that copy. The
+standalone video attachment is kept.
+
+```sh
+node clip-archive.mjs --apply --refresh --bookmark BOOKMARK_ID \
+  --capture capture.json --poster poster.jpg --embed-video mobile.mp4
+```
+
+The add-on first sends the title, caption and poster for KaraKeep to index.
+After that finishes, it stores the playable page without asking the worker
+to parse the inline video. For a long video, repeat `--embed-video` with its parts in order. Each part
+has its own player. The saved page must fit the server's asset limit.
+The add-on limits an inline page to 50 MiB. A user-supplied archive is kept
+when refreshing an existing bookmark.

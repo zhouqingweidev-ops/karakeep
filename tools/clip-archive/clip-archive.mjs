@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 
 const pageSize = 50;
 const imageLimit = 2 * 1024 * 1024;
+const archiveLimit = 50 * 1024 * 1024;
 const supportedImages = new Set([
   "image/jpeg",
   "image/png",
@@ -50,7 +51,7 @@ function noteDetails(bookmark) {
   return { title, body, author: link.author || "", source: link.url };
 }
 
-function readerHtml(details, cover) {
+function readerHtml(details, cover, embeddedVideos = []) {
   const title = escapeHtml(details.title);
   const author = escapeHtml(details.author);
   const paragraphs = (details.body === details.title ? "" : details.body)
@@ -60,23 +61,35 @@ function readerHtml(details, cover) {
       (paragraph) => `<p>${escapeHtml(paragraph).replaceAll("\n", "<br>")}</p>`,
     )
     .join("\n");
+  const players = embeddedVideos
+    .map((src, index) => {
+      const numbered = embeddedVideos.length > 1;
+      const poster = cover && index === 0 ? ` poster="${cover}"` : "";
+      const player = `<video controls playsinline preload="none"${poster} src="${src}"></video>`;
+      return numbered
+        ? `<figure><figcaption>第 ${index + 1} 段，共 ${embeddedVideos.length} 段</figcaption>${player}</figure>`
+        : player;
+    })
+    .join("\n");
   return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title}</title><meta property="og:title" content="${title}">
 <meta name="description" content="${escapeHtml(details.body.slice(0, 500))}">
-<meta name="karakeep-archive-addon" content="1">
+<meta name="karakeep-archive-addon" content="2">
 ${author ? `<meta name="author" content="${author}">` : ""}
 <style>
 body { margin: 0; color: #222; background: #fff; font: 17px/1.75 system-ui, sans-serif; }
 article { max-width: 42rem; padding: 1rem; margin: 0 auto; overflow-wrap: anywhere; }
 h1 { font-size: 1.5rem; line-height: 1.3; margin: 0 0 .75rem; }
 img { display: block; width: auto; max-width: 100%; max-height: 30rem; height: auto; }
+video { display: block; width: 100%; max-height: 72vh; background: #000; }
+figure { margin: 1rem 0; }
 @media (prefers-color-scheme: dark) { body { color: #eee; background: #121212; } }
 </style></head><body><article>
 <h1>${title}</h1>
 ${author ? `<p class="byline">${author}</p>` : ""}
-${cover ? `<img src="${cover}" alt="">` : ""}
 ${paragraphs}
+${players || (cover ? `<img src="${cover}" alt="">` : "")}
 </article></body></html>`;
 }
 
@@ -158,48 +171,119 @@ async function updateDescription(api, bookmark, description) {
   });
 }
 
-async function saveNote(api, bookmark, details) {
-  const imageId =
-    bookmark.content.imageAssetId ??
-    bookmark.assets?.find((asset) => asset.assetType === "bannerImage")?.id;
-  const cover = await localCover(api, imageId);
-  const html = readerHtml(details, cover);
-  const existing = bookmark.content.precrawledArchiveAssetId;
-  if (existing) {
-    const archive = await api(`assets/${encodeURIComponent(existing)}`);
-    if ((await archive.text()) === html) {
-      await updateDescription(api, bookmark, details.body.slice(0, 500));
-      return "unchanged";
-    }
-    // User-provided archives may contain additional material. Leave them intact.
-    await updateDescription(api, bookmark, details.body.slice(0, 500));
-    return "has-existing-archive";
-  }
+async function importPage(api, bookmark, source, html, mode) {
+  if (Buffer.byteLength(html) > archiveLimit)
+    throw Error("Saved page exceeds the 50 MiB archive limit");
   const form = new FormData();
-  form.set("url", details.source);
+  form.set("url", source);
   form.set(
     "file",
     new Blob([html], { type: "text/html" }),
     "clean-reader.html",
   );
   const saved = await (
-    await api("bookmarks/singlefile?ifexists=append-recrawl", {
+    await api(`bookmarks/singlefile?ifexists=${mode}`, {
       method: "POST",
       body: form,
     })
   ).json();
   if (saved.id !== bookmark.id)
     throw Error("Import did not update the expected bookmark");
+}
+
+async function waitForReader(api, id) {
+  for (let attempt = 0; attempt < 25; attempt++) {
+    const result = await getBookmark(api, id);
+    if (result.content.crawlStatus === "success") return;
+    if (result.content.crawlStatus === "failure")
+      throw Error("KaraKeep could not prepare the reader view");
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+  }
+  throw Error(
+    "Reader is still pending. The lightweight saved page is available",
+  );
+}
+
+async function saveNote(api, bookmark, details, options) {
+  const imageId =
+    bookmark.content.imageAssetId ??
+    bookmark.assets?.find((asset) => asset.assetType === "bannerImage")?.id;
+  const cover = options.poster
+    ? await readPoster(options.poster)
+    : await localCover(api, imageId);
+  const html = readerHtml(details, cover);
+  const videos = [];
+  for (const file of options.embeddedVideos ?? []) {
+    videos.push(
+      `data:video/mp4;base64,${(await readMp4(file)).toString("base64")}`,
+    );
+  }
+  const embedded = videos.length ? readerHtml(details, cover, videos) : null;
+  if (embedded && Buffer.byteLength(embedded) > archiveLimit) {
+    throw Error("The inline MP4 would exceed the 50 MiB saved-page limit");
+  }
+  const existing = bookmark.content.precrawledArchiveAssetId;
+  let original = "";
+  if (existing) {
+    const archive = await api(`assets/${encodeURIComponent(existing)}`);
+    original = await archive.text();
+    if (original === (embedded ?? html)) {
+      await updateDescription(api, bookmark, details.body.slice(0, 500));
+      return "unchanged";
+    }
+    const ownsPage = /<meta name="karakeep-archive-addon" content="[12]">/.test(
+      original,
+    );
+    const legacyPage =
+      xiaohongshuHosts.has(new URL(details.source).hostname) &&
+      original.includes(
+        "article { max-width: 42rem; padding: 1rem; margin: 0 auto; overflow-wrap: anywhere; }",
+      );
+    const singleArchive =
+      bookmark.assets?.filter(
+        (asset) => asset.assetType === "precrawledArchive",
+      ).length === 1;
+    if (!options.refresh || !singleArchive || (!ownsPage && !legacyPage)) {
+      await updateDescription(api, bookmark, details.body.slice(0, 500));
+      return "has-existing-archive";
+    }
+  }
+  if (original !== html)
+    await importPage(
+      api,
+      bookmark,
+      details.source,
+      html,
+      existing ? "overwrite-recrawl" : "append-recrawl",
+    );
+  if (embedded) {
+    // Give the reader a lightweight document before swapping in inline media.
+    await waitForReader(api, bookmark.id);
+    await importPage(api, bookmark, details.source, embedded, "overwrite");
+  }
   await updateDescription(api, bookmark, details.body.slice(0, 500));
   return "saved";
 }
 
-async function attachVideo(api, bookmark, file) {
-  if (bookmark.content.videoAssetId) return "already-saved";
+async function readMp4(file) {
   const bytes = await readFile(file);
   if (bytes.length < 12 || bytes.toString("ascii", 4, 8) !== "ftyp") {
     throw Error("The selected file is not an MP4");
   }
+  return bytes;
+}
+
+async function readPoster(file) {
+  const data = await readFile(file);
+  if (data.length > imageLimit || data[0] !== 0xff || data[1] !== 0xd8) {
+    throw Error("Use a JPEG poster under 2 MiB");
+  }
+  return `data:image/jpeg;base64,${data.toString("base64")}`;
+}
+
+async function attachVideo(api, bookmark, file) {
+  if (bookmark.content.videoAssetId) return "already-saved";
+  const bytes = await readMp4(file);
   const form = new FormData();
   form.set("file", new Blob([bytes], { type: "video/mp4" }), "saved-video.mp4");
   const upload = await (
@@ -251,6 +335,9 @@ async function main() {
       capture: { type: "string" },
       create: { type: "boolean" },
       video: { type: "string" },
+      "embed-video": { type: "string", multiple: true },
+      poster: { type: "string" },
+      refresh: { type: "boolean" },
     },
   });
   const key = (
@@ -265,7 +352,15 @@ async function main() {
   if (values.create && (!capture || !values.apply || values.bookmark)) {
     throw Error("Use --create with --capture and --apply, without --bookmark");
   }
-  if ((capture || values.video) && !values.bookmark && !values.create) {
+  if (
+    (capture ||
+      values.video ||
+      values["embed-video"] ||
+      values.poster ||
+      values.refresh) &&
+    !values.bookmark &&
+    !values.create
+  ) {
     throw Error("Select a bookmark with --bookmark");
   }
   let bookmarkId = values.bookmark;
@@ -317,7 +412,11 @@ async function main() {
       continue;
     }
     const status = values.apply
-      ? await saveNote(api, bookmark, details)
+      ? await saveNote(api, bookmark, details, {
+          refresh: values.refresh,
+          embeddedVideos: values["embed-video"],
+          poster: values.poster,
+        })
       : "ready";
     console.log(
       JSON.stringify({
