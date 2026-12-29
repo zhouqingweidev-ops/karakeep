@@ -5,50 +5,75 @@
 import fs from "fs";
 import path from "path";
 import { execa } from "execa";
+import { fileTypeFromFile } from "file-type";
 
 import serverConfig from "@karakeep/shared/config";
 import logger from "@karakeep/shared/logger";
 
 import type { VideoDownloader } from "./common";
 import { getProxyAgent, resolveValidatedRedirectUrl } from "../../network";
+import { bilibili } from "../utils/html/sites/bilibili";
+import { isWechatArticle, isWechatChannel } from "../utils/html/sites/wechat";
+import { xiaohongshu } from "../utils/html/sites/xiaohongshu";
 import { subprocessEnv } from "../utils/subprocessEnv";
 import { deleteVideoFile, findVideoFile, VIDEO_TMP_FOLDER } from "./common";
+import { resolveWechatVideo } from "./wechatVideo";
 
 function prepareYtDlpArguments(
   url: string,
   proxy: string | undefined,
   assetPath: string,
+  preserveMp4: boolean,
+  referer: string | undefined,
 ) {
   // yt-dlp performs its own HTTP requests and can follow redirects that this
   // process cannot validate. Full SSRF protection depends on an egress proxy or
   // network policy that blocks internal/private targets.
   const ytDlpArguments = [url];
-  if (serverConfig.crawler.maxVideoDownloadSize > 0) {
+  const maxSize = serverConfig.crawler.maxVideoDownloadSize;
+  if (preserveMp4) {
+    // Bilibili often offers separate video and audio tracks, with no declared
+    // filesize. Let yt-dlp merge them and prefer browser-compatible codecs.
     ytDlpArguments.push(
       "-f",
-      `best[filesize<${serverConfig.crawler.maxVideoDownloadSize}M]`,
+      "bv[ext=mp4]+ba[ext=m4a]/b[ext=mp4]",
+      "-S",
+      maxSize > 0
+        ? `size:${maxSize}M,vcodec:h264,acodec:aac`
+        : "vcodec:h264,acodec:aac",
+      "--merge-output-format",
+      "mp4",
+      "--playlist-items",
+      "1",
     );
+    if (maxSize > 0) {
+      ytDlpArguments.push("--max-filesize", `${maxSize}M`);
+    }
+  } else if (maxSize > 0) {
+    ytDlpArguments.push("-f", `best[filesize<${maxSize}M]`);
   }
 
   ytDlpArguments.push(...serverConfig.crawler.ytDlpArguments);
-  ytDlpArguments.push("-o", assetPath);
+  ytDlpArguments.push("-o", preserveMp4 ? `${assetPath}.%(ext)s` : assetPath);
   ytDlpArguments.push("--no-playlist");
   if (proxy) {
     ytDlpArguments.push("--proxy", proxy);
+  }
+  if (referer) {
+    ytDlpArguments.push("--referer", referer);
   }
   return ytDlpArguments;
 }
 
 export const localVideoDownloader: VideoDownloader = {
   download: async ({ jobId, url, runProxy, assetId, abortSignal }) => {
-    let normalizedUrl: string;
+    let pageUrl: URL;
     try {
-      const resolvedUrl = await resolveValidatedRedirectUrl(
+      pageUrl = await resolveValidatedRedirectUrl(
         url,
         { signal: abortSignal },
         runProxy,
       );
-      normalizedUrl = resolvedUrl.toString();
     } catch (error) {
       return {
         status: "skipped",
@@ -56,6 +81,40 @@ export const localVideoDownloader: VideoDownloader = {
       };
     }
 
+    const onWechat = isWechatArticle(pageUrl) || isWechatChannel(pageUrl);
+    const preserveMp4 =
+      onWechat ||
+      !!bilibili.matches?.(pageUrl.hostname) ||
+      !!xiaohongshu.matches?.(pageUrl.hostname);
+    let downloadUrl = pageUrl;
+    if (onWechat) {
+      let embeddedVideo: URL | null = null;
+      try {
+        embeddedVideo = await resolveWechatVideo(
+          pageUrl,
+          runProxy,
+          abortSignal,
+        );
+      } catch {
+        abortSignal.throwIfAborted();
+      }
+      if (embeddedVideo) {
+        try {
+          downloadUrl = await resolveValidatedRedirectUrl(
+            embeddedVideo.href,
+            { signal: abortSignal, headers: { referer: pageUrl.origin } },
+            runProxy,
+          );
+        } catch {
+          abortSignal.throwIfAborted();
+          return {
+            status: "skipped",
+            reason: "Embedded video URL failed validation",
+          };
+        }
+      }
+    }
+    const normalizedUrl = downloadUrl.href;
     const assetPath = path.join(VIDEO_TMP_FOLDER, assetId);
     await fs.promises.mkdir(VIDEO_TMP_FOLDER, { recursive: true });
 
@@ -64,11 +123,13 @@ export const localVideoDownloader: VideoDownloader = {
       normalizedUrl,
       proxy?.proxy.toString(),
       assetPath,
+      preserveMp4,
+      onWechat && downloadUrl !== pageUrl ? pageUrl.origin : undefined,
     );
 
     try {
       logger.info(
-        `[VideoCrawler][${jobId}] Attempting to download a file from "${normalizedUrl}" to "${assetPath}" using the following arguments: "${ytDlpArguments}"`,
+        `[VideoCrawler][${jobId}] Attempting to download a video from ${downloadUrl.hostname}`,
       );
       await execa("yt-dlp", ytDlpArguments, {
         cancelSignal: abortSignal,
@@ -94,9 +155,37 @@ export const localVideoDownloader: VideoDownloader = {
       };
     }
 
-    const downloadPath = await findVideoFile(assetId);
+    const downloadPath = preserveMp4
+      ? `${assetPath}.mp4`
+      : await findVideoFile(assetId);
     if (!downloadPath) {
       return { status: "skipped", reason: "yt-dlp didn't download anything" };
+    }
+    if (preserveMp4) {
+      const stats = await fs.promises.stat(downloadPath).catch(() => null);
+      if (!stats?.isFile()) {
+        await deleteVideoFile(jobId, assetId);
+        return {
+          status: "skipped",
+          reason: "yt-dlp didn't produce an MP4 file",
+        };
+      }
+      const maxSize = serverConfig.crawler.maxVideoDownloadSize;
+      if (maxSize > 0 && stats.size > maxSize * 1024 * 1024) {
+        await deleteVideoFile(jobId, assetId);
+        return {
+          status: "skipped",
+          reason: "Video exceeds the configured size limit",
+        };
+      }
+      const type = await fileTypeFromFile(downloadPath).catch(() => undefined);
+      if (type?.mime !== "video/mp4") {
+        await deleteVideoFile(jobId, assetId);
+        return {
+          status: "failed",
+          reason: "The download did not produce an MP4 video",
+        };
+      }
     }
     logger.info(
       `[VideoCrawler][${jobId}] Finished downloading a file from "${normalizedUrl}" to "${downloadPath}"`,

@@ -295,7 +295,8 @@ export function extractReadableContent(
 
   try {
     normalizeLazyLoadImages(sourceDocument);
-    for (const adapter of getSiteAdapters(url)) {
+    const adapters = getSiteAdapters(url);
+    for (const adapter of adapters) {
       adapter.prepareDocument?.(sourceDocument);
     }
     const sourceSignals = extractSourceDocumentSignals(sourceDocument);
@@ -304,6 +305,10 @@ export function extractReadableContent(
     // Readability mutates its input, so only the fallback clones the document.
     let published: string | null = null;
     const extractors: (() => string | null)[] = [
+      ...adapters.map(
+        (adapter) => () =>
+          adapter.extractContent?.(sourceDocument!, new URL(url)) ?? null,
+      ),
       () => {
         const result = runDefuddle(sourceDocument!, url);
         published = result.published;

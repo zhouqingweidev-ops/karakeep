@@ -16,6 +16,7 @@ import {
 } from "../workers/utils/html/parseHtmlSubprocessIpc";
 import type { ReaderViewAssessment } from "../workers/utils/html/readerViewAssessment";
 import { getSiteAdapters } from "../workers/utils/html/sites";
+import { isWechatArticle } from "../workers/utils/html/sites/wechat";
 
 // Redirect all log output to stderr so it doesn't interfere with the JSON protocol on stdout.
 logger.clear();
@@ -168,6 +169,15 @@ async function main() {
 
   let readableContentInFile = false;
   if (readableContent) {
+    const articleUrl = new URL(url);
+    if (isWechatArticle(articleUrl)) {
+      const { preserveWechatImages } =
+        await import("../workers/utils/html/sites/wechatImages");
+      readableContent.content = await preserveWechatImages(
+        readableContent.content,
+        articleUrl,
+      );
+    }
     if (readableContentPath) {
       await vault.resolveToFile(
         readableContent.content,

@@ -46,15 +46,21 @@ export interface VideoDownloader {
  * yt-dlp adds a file extension to the file name it's given, so the downloaded
  * file has to be found by its asset id.
  */
-export async function findVideoFile(assetId: string): Promise<string | null> {
+async function listVideoFiles(assetId: string): Promise<string[]> {
   let files: string[];
   try {
     files = await fs.promises.readdir(VIDEO_TMP_FOLDER);
   } catch {
-    return null;
+    return [];
   }
-  const file = files.find((f) => f.startsWith(assetId));
-  return file ? path.join(VIDEO_TMP_FOLDER, file) : null;
+  return files
+    .filter((file) => file === assetId || file.startsWith(`${assetId}.`))
+    .map((file) => path.join(VIDEO_TMP_FOLDER, file));
+}
+
+export async function findVideoFile(assetId: string): Promise<string | null> {
+  const files = await listVideoFiles(assetId);
+  return files[0] ?? null;
 }
 
 /** Deletes what's left of a download, e.g. when it failed partway through. */
@@ -62,18 +68,16 @@ export async function deleteVideoFile(
   jobId: string,
   assetId: string,
 ): Promise<void> {
-  const file = await findVideoFile(assetId);
-  if (!file) {
-    return;
-  }
-  logger.info(
-    `[VideoCrawler][${jobId}] Deleting leftover video asset "${file}".`,
-  );
-  try {
-    await fs.promises.rm(file);
-  } catch {
-    logger.error(
-      `[VideoCrawler][${jobId}] Failed deleting leftover video asset "${file}".`,
+  for (const file of await listVideoFiles(assetId)) {
+    logger.info(
+      `[VideoCrawler][${jobId}] Deleting leftover video asset "${file}".`,
     );
+    try {
+      await fs.promises.rm(file, { force: true });
+    } catch {
+      logger.error(
+        `[VideoCrawler][${jobId}] Failed deleting leftover video asset "${file}".`,
+      );
+    }
   }
 }
