@@ -23,6 +23,21 @@ Karakeep supports being a destination for the [SingleFile extension](https://git
 
 Now, go to any page and click the singlefile extension icon. Once it's done with the upload, the bookmark should show up in your karakeep instance. Note that the singlefile extension doesn't show any progress on the upload. Given that archives are typically large, it might take 30+ seconds until the upload is done and starts showing up in Karakeep.
 
+## Saving a WeChat Official Account article from your browser
+
+If a link bookmark shows only a verification page or has empty content, open
+the article in your browser. Once the article text and images are visible,
+use the official Karakeep extension's client-side capture or save it with
+SingleFile. Scroll through the article first so that its images can load.
+For an existing bookmark, use `overwrite-recrawl` on the SingleFile upload
+to replace its archive and refresh searchable content.
+
+This captures the article as displayed in the browser. An embedded player can
+still depend on the original site. A video is available offline in the
+bookmark's **Video** view only when Karakeep has stored it as a separate
+video file. A WeChat Channels share page does not provide the article body
+used by this workflow.
+
 ## Importing an existing archive with the CLI
 
 If you already have a SingleFile HTML archive, import it by passing both the
