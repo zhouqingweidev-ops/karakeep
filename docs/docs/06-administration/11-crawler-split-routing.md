@@ -2,7 +2,7 @@
 
 If your VPN exposes a private SOCKS5 endpoint, you can use a sing-box sidecar to select the exit for each crawler connection. This lets the same rules cover the initial URL, redirects, browser requests, and video manifests and chunks.
 
-The example routes X and its short links and media hosts through SOCKS5. Xiaohongshu, Bilibili, WeChat and unlisted domains use the Docker host's regular internet connection. Keep both paths available on the host.
+The example routes X and its short links and media hosts through SOCKS5. It also routes `raw.githubusercontent.com`, which Karakeep can contact to load adblocking rules at worker startup. Xiaohongshu, Bilibili, WeChat and unlisted domains use the Docker host's regular internet connection. Keep both paths available on the host.
 
 ## Configure the sidecar
 
@@ -31,5 +31,7 @@ Keep the sidecar and SOCKS5 endpoint on private networks. For the direct route, 
    ```sh
    docker compose -f docker-compose.yml -f docker-compose.crawler-vpn.yml logs --since 5m crawler-egress
    ```
+
+For a library-wide check, open each captured link's preview and verify it has the expected content. A sign-in or verification page can return HTTP 200. Search for a distinctive title or phrase for each bookmark, including text notes and attachments, and open the matching result. If bookmarks remain pending and the worker log stalls at `Loading adblocker`, check access to the adblocking rules host. Where that download remains unavailable, `CRAWLER_ENABLE_ADBLOCKER=false` lets the crawler start without those rules.
 
 If the SOCKS5 connection is unavailable, matching VPN requests fail and the direct path continues while the sidecar is running. To roll back, remove the sidecar and recreate the affected services using the original Compose configuration.
