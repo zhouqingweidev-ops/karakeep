@@ -16,7 +16,13 @@ describe("findWechatVideo", () => {
     );
   });
 
-  test("accepts a direct public video announced by a Channels page", () => {
+  test("accepts a direct public video embedded in an article", () => {
+    const media = "https://finder.video.qq.com/example.mp4?token=value";
+    const html = `<div id="js_content"><video src="${media}"></video></div>`;
+    expect(findWechatVideo(html, article)?.href).toBe(media);
+  });
+
+  test("accepts direct media announced by a public Channels webpage", () => {
     const page = new URL("https://channels.weixin.qq.com/example");
     const media = "https://finder.video.qq.com/example.mp4?token=value";
     const html = `<meta property="og:video" content="${media}">`;

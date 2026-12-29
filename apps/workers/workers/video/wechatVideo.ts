@@ -13,11 +13,14 @@ const DIRECT_MEDIA_HOSTS = new Set([
 
 /** Accept the main player, not arbitrary links pasted in the article. */
 export function findWechatVideo(html: string, pageUrl: URL): URL | null {
+  const isArticle = isWechatArticle(pageUrl);
+  if (!isArticle && !isWechatChannel(pageUrl)) {
+    return null;
+  }
   const $ = load(html);
-  const selectors = isWechatArticle(pageUrl)
+  const selectors = isArticle
     ? "#js_content video, #js_content video source, #js_content mpvideo, #js_content iframe"
     : 'video, video source, meta[property="og:video:secure_url"], meta[property="og:video"]';
-
   for (const element of $(selectors)) {
     const rawUrl =
       $(element).attr("data-src") ||

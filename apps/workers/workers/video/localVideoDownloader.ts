@@ -19,6 +19,15 @@ import { subprocessEnv } from "../utils/subprocessEnv";
 import { deleteVideoFile, findVideoFile, VIDEO_TMP_FOLDER } from "./common";
 import { resolveWechatVideo } from "./wechatVideo";
 
+function safeDownloadError(message: string): string {
+  // yt-dlp can include the complete input, proxy or signed CDN URL in an
+  // error. Keep the host and error text without leaking authentication data.
+  return message.replace(
+    /\b(?:https?|socks(?:4a?|5h?)?):\/\/[^\s"'<>]+/gi,
+    (url) => URL.parse(url)?.hostname ?? "[URL]",
+  );
+}
+
 function prepareYtDlpArguments(
   url: string,
   proxy: string | undefined,
@@ -77,7 +86,9 @@ export const localVideoDownloader: VideoDownloader = {
     } catch (error) {
       return {
         status: "skipped",
-        reason: error instanceof Error ? error.message : String(error),
+        reason: safeDownloadError(
+          error instanceof Error ? error.message : String(error),
+        ),
       };
     }
 
@@ -138,20 +149,21 @@ export const localVideoDownloader: VideoDownloader = {
       });
     } catch (e) {
       const err = e as Error;
+      await deleteVideoFile(jobId, assetId);
       if (
         err.message.includes("ERROR: Unsupported URL:") ||
         err.message.includes("No media found")
       ) {
         return {
           status: "skipped",
-          reason: `"${normalizedUrl}" isn't one of the supported yt-dlp URLs`,
+          reason: `${downloadUrl.hostname} did not supply supported media`,
         };
       }
-      await deleteVideoFile(jobId, assetId);
       return {
         status: "failed",
-        reason:
+        reason: safeDownloadError(
           "stderr" in err && err.stderr ? String(err.stderr) : err.message,
+        ),
       };
     }
 
@@ -188,7 +200,7 @@ export const localVideoDownloader: VideoDownloader = {
       }
     }
     logger.info(
-      `[VideoCrawler][${jobId}] Finished downloading a file from "${normalizedUrl}" to "${downloadPath}"`,
+      `[VideoCrawler][${jobId}] Finished downloading video from ${downloadUrl.hostname}`,
     );
     return { status: "downloaded", path: downloadPath };
   },
