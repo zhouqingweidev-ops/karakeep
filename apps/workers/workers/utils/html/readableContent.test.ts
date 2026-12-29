@@ -16,6 +16,34 @@ const paragraph =
   "A long enough article paragraph with complete sentences so extraction keeps it cleanly and assesses readability properly.";
 
 describe("extractReadableContent", () => {
+  test.each([
+    [
+      "https://www.xiaohongshu.com/explore/6411cf99",
+      '<div id="detail-desc"><p>Saved description</p></div>',
+    ],
+    [
+      "https://www.bilibili.com/video/BV1example?p=2",
+      '<div id="v_desc"><div class="desc-info-text">Saved description</div></div>',
+    ],
+    [
+      "https://mp.weixin.qq.com/s/example",
+      '<div id="js_content"><p>Saved description</p><img data-src="https://mmbiz.qpic.cn/example"><iframe src="https://v.qq.com/txp/iframe/player.html"></iframe></div>',
+    ],
+  ])("keeps the main capture region on %s", (url, section) => {
+    const result = extractReadableContent(
+      `<html><body><aside>Related stories</aside>${section}</body></html>`,
+      url,
+    );
+    expect(result.readableContent?.content).toContain("Saved description");
+    expect(result.readableContent?.content).not.toContain("Related stories");
+    if (url.includes("mp.weixin.qq.com")) {
+      expect(result.readableContent?.content).toContain(
+        'src="https://mmbiz.qpic.cn/example"',
+      );
+      expect(result.readableContent?.content).not.toContain("iframe");
+    }
+  });
+
   test("renders MathJax math/tex scripts into MathML via defuddle/node", () => {
     const html = `
       <html>

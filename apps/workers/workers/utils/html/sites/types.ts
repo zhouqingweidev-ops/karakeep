@@ -32,6 +32,9 @@ export interface SiteAdapter {
    */
   provideContent?(url: string): Promise<string | null>;
 
+  /** The main content in the page's DOM, sanitized by the caller. */
+  extractContent?(document: Document, url: URL): string | null;
+
   /**
    * DOM fixups before content extraction, e.g. removing site-specific hidden
    * elements or un-hiding content behind a login modal. Runs on the parsed

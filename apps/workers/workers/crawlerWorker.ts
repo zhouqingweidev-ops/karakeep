@@ -101,6 +101,7 @@ import {
   applyChallengePageAssessment,
   unavailableReaderViewAssessment,
 } from "./utils/html/readerViewAssessment";
+import { isWechatArticle, isWechatChannel } from "./utils/html/sites/wechat";
 
 const crawler: Crawler = serverConfig.sandbox.url
   ? remoteCrawler
@@ -411,6 +412,21 @@ async function runCrawler(
       numRetriesLeft,
       probeMetadataPromise,
     });
+
+    const requestedUrl = URL.parse(ctx.url);
+    if (
+      page.renderBlocked &&
+      requestedUrl &&
+      (isWechatArticle(requestedUrl) || isWechatChannel(requestedUrl)) &&
+      isHumanOnlyInterstitial(
+        extractHtmlTitle(page.htmlContent),
+        page.htmlContent,
+      )
+    ) {
+      throw new Error(
+        "WeChat requires verification before this page can be clipped",
+      );
+    }
 
     await enqueuePostCrawlJobs(ctx, job);
 

@@ -4,10 +4,12 @@
 import type { SiteAdapter } from "./types";
 import { getHostname } from "../url";
 import { amazon } from "./amazon";
+import { bilibili } from "./bilibili";
 import { google } from "./google";
 import { facebook, threads } from "./meta";
 import { reddit } from "./reddit";
 import { wechat } from "./wechat";
+import { xiaohongshu } from "./xiaohongshu";
 import { x } from "./x";
 import { youtube } from "./youtube";
 import { zhihu } from "./zhihu";
@@ -28,6 +30,8 @@ export const SITE_ADAPTERS: readonly SiteAdapter[] = [
   google,
   zhihu,
   wechat,
+  bilibili,
+  xiaohongshu,
 ];
 
 export function getSiteAdapters(url: string): SiteAdapter[] {

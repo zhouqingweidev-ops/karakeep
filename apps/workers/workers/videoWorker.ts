@@ -20,7 +20,7 @@ import { DequeuedJob, getQueueClient } from "@karakeep/shared/queueing";
 
 import type { VideoDownloader } from "./video/common";
 import { workerStatsCounter } from "../metrics";
-import { selectRunProxies } from "../network";
+import { getBookmarkDomain, selectRunProxies } from "../network";
 import { withWorkerEventLog, withWorkerTracing } from "../workerTracing";
 import { getBookmarkDetails, updateAsset } from "../workerUtils";
 import { deleteVideoFile } from "./video/common";
@@ -82,13 +82,14 @@ async function runWorker(job: DequeuedJob<ZVideoRequest>) {
     userId,
     videoAssetId: oldVideoAssetId,
   } = await getBookmarkDetails(bookmarkId);
+  const domain = getBookmarkDomain(url) ?? "unknown host";
 
   const downloadEnabled = onDemand
     ? serverConfig.crawler.downloadVideoOnDemand
     : serverConfig.crawler.downloadVideo;
   if (!downloadEnabled) {
     logger.info(
-      `[VideoCrawler][${jobId}] Skipping video download from "${url}", because it is disabled in the config.`,
+      `[VideoCrawler][${jobId}] Skipping video download from ${domain}, because it is disabled in the config.`,
     );
     return;
   }
@@ -103,13 +104,13 @@ async function runWorker(job: DequeuedJob<ZVideoRequest>) {
   });
   if (result.status === "skipped") {
     logger.info(
-      `[VideoCrawler][${jobId}] Skipping video download from "${url}": ${result.reason}`,
+      `[VideoCrawler][${jobId}] Skipping video download from ${domain}: ${result.reason}`,
     );
     return;
   }
   if (result.status === "failed") {
     logger.error(
-      `[VideoCrawler][${jobId}] Failed to download a video from "${url}": ${result.reason}`,
+      `[VideoCrawler][${jobId}] Failed to download a video from ${domain}: ${result.reason}`,
     );
     return;
   }
@@ -153,7 +154,7 @@ async function runWorker(job: DequeuedJob<ZVideoRequest>) {
     await silentDeleteAsset(userId, oldVideoAssetId);
 
     logger.info(
-      `[VideoCrawler][${jobId}] Finished downloading video from "${url}" and adding it to the database`,
+      `[VideoCrawler][${jobId}] Finished downloading video from ${domain} and adding it to the database`,
     );
   } catch (error) {
     if (savedToStore) {
