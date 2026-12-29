@@ -1,0 +1,124 @@
+{
+  "log": {
+    "level": "info",
+    "timestamp": true
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "local",
+        "tag": "local"
+      },
+      {
+        "type": "https",
+        "tag": "vpn-dns",
+        "server": "1.1.1.1",
+        "tls": {
+          "server_name": "cloudflare-dns.com"
+        },
+        "detour": "vpn"
+      }
+    ],
+    "rules": [
+      {
+        "rule_set": "vpn-domains",
+        "action": "route",
+        "server": "vpn-dns"
+      }
+    ],
+    "final": "local"
+  },
+  "inbounds": [
+    {
+      "type": "mixed",
+      "tag": "crawler",
+      "listen": "0.0.0.0",
+      "listen_port": 3128
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "socks",
+      "tag": "vpn",
+      "server": "192.0.2.10",
+      "server_port": 1080,
+      "version": "5"
+    },
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "route": {
+    "default_domain_resolver": "local",
+    "rules": [
+      {
+        "action": "resolve"
+      },
+      {
+        "ip_is_private": true,
+        "ip_cidr": [
+          "0.0.0.0/8",
+          "100.64.0.0/10",
+          "198.18.0.0/15",
+          "240.0.0.0/4",
+          "64:ff9b::/96",
+          "64:ff9b:1::/48",
+          "100::/64",
+          "::ffff:0:0:0/96",
+          "fec0::/10"
+        ],
+        "action": "reject"
+      },
+      {
+        "rule_set": "vpn-domains",
+        "action": "route",
+        "outbound": "vpn"
+      }
+    ],
+    "final": "direct",
+    "rule_set": [
+      {
+        "type": "inline",
+        "tag": "vpn-domains",
+        "rules": [
+          {
+            "type": "logical",
+            "mode": "and",
+            "rules": [
+              {
+                "domain_suffix": [
+                  "x.com",
+                  "twitter.com",
+                  "t.co",
+                  "twimg.com"
+                ]
+              },
+              {
+                "domain_suffix": [
+                  "xiaohongshu.com",
+                  "xhslink.com",
+                  "xhscdn.com",
+                  "bilibili.com",
+                  "b23.tv",
+                  "biliapi.net",
+                  "bilivideo.com",
+                  "bilivideo.cn",
+                  "hdslb.com",
+                  "weixin.qq.com",
+                  "weixinbridge.com",
+                  "res.wx.qq.com",
+                  "mmbiz.qpic.cn",
+                  "mpvideo.qpic.cn",
+                  "wx.qlogo.cn",
+                  "video.qq.com"
+                ],
+                "invert": true
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

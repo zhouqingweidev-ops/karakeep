@@ -1,0 +1,20 @@
+services:
+  web:
+    environment:
+      CRAWLER_HTTP_PROXY: http://crawler-egress:3128
+      CRAWLER_HTTPS_PROXY: http://crawler-egress:3128
+  crawler-egress:
+    image: ghcr.io/sagernet/sing-box:v1.14.12@sha256:6b1addb0c697cf7b8eb6ae6ff10466bf75744dd09f486ec60eb48a5386ae9bbb
+    command: ["run", "-c", "/etc/sing-box/config.json"]
+    restart: unless-stopped
+    read_only: true
+    user: "65534:65534"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - type: bind
+        source: ./crawler-egress.local.json
+        target: /etc/sing-box/config.json
+        read_only: true
+        bind:
+          create_host_path: false
