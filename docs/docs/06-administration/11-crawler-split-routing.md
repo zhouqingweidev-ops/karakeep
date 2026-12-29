@@ -2,7 +2,7 @@
 
 If your VPN exposes a private SOCKS5 endpoint, you can use a sing-box sidecar to select the exit for each crawler connection. This lets the same rules cover the initial URL, redirects, browser requests, and video manifests and chunks.
 
-The example routes X and its short links and media hosts through SOCKS5. It also routes `raw.githubusercontent.com`, which Karakeep can contact to load adblocking rules at worker startup. Xiaohongshu, Bilibili, WeChat and unlisted domains use the Docker host's regular internet connection. Keep both paths available on the host.
+The example routes X, Instagram, and their short links and media hosts through SOCKS5. It also routes `raw.githubusercontent.com`, which Karakeep can contact to load adblocking rules at worker startup. Xiaohongshu, Bilibili, WeChat and unlisted domains use the Docker host's regular internet connection. Keep both paths available on the host.
 
 ## Configure the sidecar
 
